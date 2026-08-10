@@ -1,0 +1,9 @@
+{
+  "name": "astro-tonight",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "GO / MAYBE / WAIT for an astrophotography night. Moon, darkness and cloud in one answer.",
+  "bin": { "astro-tonight": "src/cli.js" },
+  "scripts": { "test": "node --test test/*.test.js", "start": "node src/cli.js" },
+  "license": "MIT"
+}

@@ -1,0 +1,52 @@
+diff --git a/test/ephem.test.js b/test/ephem.test.js
+index aa01ab3..9791482 100644
+--- a/test/ephem.test.js
++++ b/test/ephem.test.js
+@@ -7,6 +7,7 @@ import { normalise, parseInit } from '../src/sevenTimer.js';
+ import { assessNight, darkWindow, scoreSlot } from '../src/verdict.js';
+ 
+ const PBORO = { lat: 52.57, lon: -0.24 };
++const WARSAW = { lat: 52.23, lon: 21.01 };
+ 
+ test('sun declination hits +23.4 at June solstice and -23.4 at December', () => {
+   const june = sunPosition(new Date('2026-06-21T12:00:00Z')).dec;
+@@ -139,8 +140,8 @@ test('daylight scores zero regardless of how clear it is', () => {
+   assert.equal(r.blocker, 'not astronomically dark');
+ });
+ 
+-test('GO requires more than one usable slot', () => {
+-  // A December night, new moon, clear throughout.
++test('GO tracks usable dark hours, not the number of 3-hourly grid slots', () => {
++  // A December night, new moon, clear throughout: plenty of dark, so GO.
+   const night = { start: new Date('2026-12-21T15:00:00Z'), end: new Date('2026-12-22T08:00:00Z') };
+   const forecast = [];
+   for (let h = 0; h < 18; h += 3) {
+@@ -155,6 +156,28 @@ test('GO requires more than one usable slot', () => {
+   assert.equal(socked.verdict, 'WAIT');
+ });
+ 
++// This is the case the old `usable.length >= 2` rule got wrong, and the reason
++// the test above was renamed: slot *count* is a fact about 7Timer's grid, not
++// about the sky. Warsaw sits in the same latitude band as Peterborough but far
++// enough east that its whole short summer dark window lands inside one 3-hour
++// block — so a flawless night could never reach GO, whatever the conditions.
++test('a short but flawless dark window is GO even though it spans a single slot', () => {
++  const night = { start: new Date('2026-07-28T15:00:00Z'), end: new Date('2026-07-29T09:00:00Z') };
++  const forecast = [];
++  const startH = Math.floor(night.start.getTime() / 10800000) * 10800000;
++  for (let t = startH; t < night.end.getTime() + 10800000; t += 10800000) {
++    forecast.push({ time: new Date(t), ...slot() });
++  }
++  const dark = darkWindow(night, WARSAW.lat, WARSAW.lon);
++  assert.ok(dark, 'expected some astronomical dark at Warsaw on this date');
++  const darkHours = (dark.to - dark.from) / 3600000;
++  assert.ok(darkHours > 0 && darkHours < 3, `expected a sub-3h window, got ${darkHours}h`);
++
++  const r = assessNight(forecast, night, WARSAW.lat, WARSAW.lon);
++  assert.equal(r.verdict, 'GO');
++  assert.doesNotMatch(r.headline, /narrow window/i);
++});
++
+ test('an empty forecast is reported as missing data, not as a clear sky', () => {
+   const night = { start: new Date('2026-12-21T15:00:00Z'), end: new Date('2026-12-22T08:00:00Z') };
+   const r = assessNight([], night, PBORO.lat, PBORO.lon);

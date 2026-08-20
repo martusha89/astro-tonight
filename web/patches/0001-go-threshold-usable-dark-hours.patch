@@ -1,0 +1,31 @@
+diff --git a/src/verdict.js b/src/verdict.js
+--- a/src/verdict.js
++++ b/src/verdict.js
+@@ -128,7 +128,16 @@
+ 
+   const best = slots.reduce((a, b) => (b.score > a.score ? b : a));
+   const usable = slots.filter((s) => s.score >= MAYBE);
+-  const verdict = best.score >= GO && usable.length >= 2 ? 'GO'
++
++  // GO wants *enough usable dark*, not a slot count. Counting slots made the
++  // bar depend on where the dark window happened to fall against 7Timer's
++  // 3-hourly grid: a short summer night sitting inside one block can never
++  // reach two slots, so a flawless 2-hour window scored 100 and still came
++  // back MAYBE. Ask for most of whatever dark actually exists instead.
++  const totalDarkHours = (dark.to - dark.from) / 3600000;
++  const usableHours = usable.reduce((n, s) => n + (s.darkHours ?? 3), 0);
++  const enoughDark = usableHours >= Math.min(3, 0.8 * totalDarkHours);
++  const verdict = best.score >= GO && enoughDark ? 'GO'
+     : best.score >= MAYBE ? 'MAYBE' : 'WAIT';
+ 
+   return { verdict, headline: headline(verdict, best, usable, moon), dark, moon, slots, best };
+@@ -138,6 +147,9 @@
+   const hours = usable.reduce((n, s) => n + (s.darkHours ?? 3), 0);
+   const pct = Math.round(moon.phase.illumination * 100);
+   if (verdict === 'GO') {
++    if (hours < 1.5) {
++      return `Only ${Math.round(hours * 60)} min of dark and it's clean — go now. Moon ${pct}% ${moon.phase.name}.`;
++    }
+     return `~${hours.toFixed(1)}h of usable dark, best around ${hhmm(best.at ?? best.time)}. Moon ${pct}% ${moon.phase.name}.`;
+   }
+   if (verdict === 'MAYBE') {

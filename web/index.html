@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#07080d">
+<title>Astro Tonight</title>
+<style>
+  :root{
+    --bg:#07080d; --panel:#101320; --line:#232840; --ink:#e7e9f3; --dim:#8c93ad;
+    --go:#4ade80; --maybe:#fbbf24; --wait:#f87171;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:16px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    padding:env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 32px);}
+  main{max-width:560px;margin:0 auto;padding:20px 16px 0}
+  h1{font-size:15px;letter-spacing:.16em;text-transform:uppercase;color:var(--dim);
+    font-weight:600;margin:0 0 16px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;
+    padding:16px;margin-bottom:14px}
+  .verdict{font-size:46px;font-weight:800;letter-spacing:-.02em;line-height:1.05;margin:0}
+  .GO{color:var(--go)} .MAYBE{color:var(--maybe)} .WAIT{color:var(--wait)}
+  .headline{margin:8px 0 0;color:var(--ink);font-size:17px}
+  .sub{color:var(--dim);font-size:13px;margin-top:10px}
+  .rows{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:14px}
+  .rows dt{color:var(--dim)} .rows dd{margin:0}
+  .strip{display:flex;gap:3px;align-items:flex-end;height:88px;margin:4px 0 8px}
+  .bar{flex:1;border-radius:3px 3px 0 0;background:#2a3050;position:relative;min-height:2px}
+  .bar span{position:absolute;inset:auto 0 0 0;border-radius:3px 3px 0 0;display:block}
+  .axis{display:flex;justify-content:space-between;color:var(--dim);font-size:11px;
+    font-variant-numeric:tabular-nums}
+  label{display:block;color:var(--dim);font-size:12px;margin-bottom:4px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  input{width:100%;background:#0a0c15;border:1px solid var(--line);color:var(--ink);
+    border-radius:9px;padding:10px;font:inherit;font-size:16px}
+  button{width:100%;margin-top:10px;background:#2b3766;border:1px solid #3d4c86;
+    color:var(--ink);border-radius:9px;padding:11px;font:inherit;font-weight:600}
+  button:active{background:#374680}
+  .ghost{background:transparent;border-color:var(--line);color:var(--dim);font-weight:500}
+  .note{color:var(--dim);font-size:12px;line-height:1.6}
+  .blocker{color:var(--maybe)}
+  details summary{cursor:pointer;color:var(--dim);font-size:13px}
+  .best{outline:1px solid #6d7cc4}
+</style>
+</head>
+<body>
+<main>
+  <h1>Astro Tonight</h1>
+  <div id="out"><div class="card"><p class="sub" id="status">Locating…</p></div></div>
+
+  <div class="card">
+    <details id="loc">
+      <summary>Location &amp; settings</summary>
+      <div style="margin-top:12px">
+        <div class="grid2">
+          <div><label for="lat">Latitude</label><input id="lat" inputmode="decimal" placeholder="51.5"></div>
+          <div><label for="lon">Longitude</label><input id="lon" inputmode="decimal" placeholder="-0.12"></div>
+        </div>
+        <button id="save">Use these coordinates</button>
+        <button id="geo" class="ghost">Use my current location</button>
+      </div>
+    </details>
+  </div>
+
+  <p class="note">
+    Cloud, humidity, wind and precipitation from Open-Meteo (hourly, CORS-open).
+    Sun and moon computed locally — same low-precision ephemeris as the CLI.
+    <strong>Not the same score as the CLI:</strong> 7Timer's seeing and transparency
+    indices aren't available to a browser (no CORS), so this page scores on cloud
+    plus penalties only. It will read slightly optimistic on a hazy, steady night.
+    Rise/set good to a minute or two. Don't point a mount with it.
+  </p>
+</main>
+
+<script type="module">
+/* ---------- ephemeris (ported from src/ephem.js, unchanged maths) ---------- */
+const DEG=Math.PI/180, RAD=180/Math.PI;
+const sin=d=>Math.sin(d*DEG), cos=d=>Math.cos(d*DEG);
+const norm360=d=>((d%360)+360)%360;
+const daysSinceJ2000=date=>date.getTime()/86400000+2440587.5-2451545.0;
+const obliquity=d=>23.439-0.0000004*d;
+
+function eclToEq(lambda,beta,eps){
+  const ra=Math.atan2(sin(lambda)*cos(eps)-Math.tan(beta*DEG)*sin(eps),cos(lambda))*RAD;
+  const dec=Math.asin(sin(beta)*cos(eps)+cos(beta)*sin(eps)*sin(lambda))*RAD;
+  return {ra:norm360(ra),dec};
+}
+function sunPosition(date){
+  const d=daysSinceJ2000(date);
+  const L=norm360(280.46+0.9856474*d), g=norm360(357.528+0.9856003*d);
+  const lambda=norm360(L+1.915*sin(g)+0.02*sin(2*g));
+  return {...eclToEq(lambda,0,obliquity(d)),lambda};
+}
+function moonPosition(date){
+  const d=daysSinceJ2000(date);
+  const Lp=norm360(218.316+13.176396*d), M=norm360(134.963+13.064993*d);
+  const F=norm360(93.272+13.2293505*d);
+  const lambda=norm360(Lp+6.289*sin(M)), beta=5.128*sin(F);
+  return {...eclToEq(lambda,beta,obliquity(d)),lambda,beta,distanceKm:385001-20905*cos(M)};
+}
+function phaseName(f){
+  if(f<0.02||f>=0.98)return'new';
+  if(f<0.23)return'waxing crescent'; if(f<0.27)return'first quarter';
+  if(f<0.48)return'waxing gibbous';  if(f<0.52)return'full';
+  if(f<0.73)return'waning gibbous';  if(f<0.77)return'last quarter';
+  return'waning crescent';
+}
+function moonPhase(date){
+  const e=norm360(moonPosition(date).lambda-sunPosition(date).lambda);
+  return {fraction:e/360,illumination:(1-cos(e))/2,elongation:e,name:phaseName(e/360)};
+}
+const gmst=date=>norm360(280.46061837+360.98564736629*daysSinceJ2000(date));
+function altitude({ra,dec},date,lat,lon){
+  const H=norm360(gmst(date)+lon-ra);
+  return Math.asin(sin(lat)*sin(dec)+cos(lat)*cos(dec)*cos(H))*RAD;
+}
+const sunAltitude=(d,lat,lon)=>altitude(sunPosition(d),d,lat,lon);
+const moonAltitude=(d,lat,lon)=>altitude(moonPosition(d),d,lat,lon);
+
+function bisect(fn,lo,hi,target){
+  for(let i=0;i<24;i++){
+    const mid=(lo+hi)/2;
+    const a=fn(new Date(lo))-target, m=fn(new Date(mid))-target;
+    if(Math.sign(a)===Math.sign(m))lo=mid; else hi=mid;
+  }
+  return new Date((lo+hi)/2);
+}
+function findCrossings(fn,start,end,target=0,stepMinutes=10){
+  const step=stepMinutes*60000, out=[];
+  let t=start.getTime(), prev=fn(new Date(t))-target;
+  while(t<end.getTime()){
+    const next=t+step, cur=fn(new Date(next))-target;
+    if(prev<=0&&cur>0)out.push({type:'rise',time:bisect(fn,t,next,target)});
+    else if(prev>0&&cur<=0)out.push({type:'set',time:bisect(fn,t,next,target)});
+    prev=cur; t=next;
+  }
+  return out;
+}
+const HORIZON=-0.833, ASTRO_DARK=-18;
+
+/* ---------- night window & dark window ---------- */
+function tonight(now=new Date()){
+  // Local dusk-to-dawn bracket: from now (or 16:00 local, whichever is later
+  // in the day) through 12:00 local tomorrow. Wide enough to hold the whole
+  // dark window at any latitude this thing is useful at.
+  const start=new Date(now);
+  if(now.getHours()<12){ start.setHours(now.getHours(),now.getMinutes(),0,0); }
+  else { start.setHours(Math.max(now.getHours(),15),0,0,0); }
+  const end=new Date(start); end.setDate(end.getDate()+ (now.getHours()<12?0:1));
+  end.setHours(12,0,0,0);
+  return {start:new Date(Math.max(start,now)),end};
+}
+function darkWindow(night,lat,lon){
+  const fn=d=>sunAltitude(d,lat,lon);
+  const cs=findCrossings(fn,night.start,night.end,ASTRO_DARK);
+  const dusk=cs.find(c=>c.type==='set')?.time;
+  const dawn=cs.find(c=>c.type==='rise'&&(!dusk||c.time>dusk))?.time;
+  if(!dusk&&!dawn){
+    const mid=new Date((night.start.getTime()+night.end.getTime())/2);
+    return fn(mid)<ASTRO_DARK?{from:night.start,to:night.end,truncated:true}:null;
+  }
+  return {from:dusk??night.start,to:dawn??night.end,truncated:!dusk||!dawn};
+}
+
+/* ---------- forecast ---------- */
+async function fetchForecast(lat,lon){
+  const u=`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}`+
+    `&hourly=cloud_cover,cloud_cover_high,relative_humidity_2m,temperature_2m,`+
+    `dew_point_2m,wind_speed_10m,precipitation&forecast_days=3&timezone=UTC`;
+  const res=await fetch(u);
+  if(!res.ok)throw new Error(`Open-Meteo returned ${res.status}`);
+  const j=await res.json(); const h=j.hourly;
+  if(!h?.time?.length)throw new Error('Open-Meteo returned no hourly data');
+  return h.time.map((t,i)=>({
+    time:new Date(t+'Z'),
+    cloudPct:h.cloud_cover[i],
+    cloudHighPct:h.cloud_cover_high[i],
+    humidity:h.relative_humidity_2m[i],
+    tempC:h.temperature_2m[i],
+    dewC:h.dew_point_2m[i],
+    windKmh:h.wind_speed_10m[i],
+    precipMm:h.precipitation[i],
+  }));
+}
+
+/* ---------- scoring ----------
+   Cloud-dominant by design: long exposures expose any cloud, so cloud is a
+   near-veto rather than one factor of four. Seeing/transparency are absent
+   here (see the note in the page), so cloud carries their weight and the
+   humidity term stands in, weakly, for transparency. */
+function scoreHour(s,{moonAlt,moonIllum,sunAlt}){
+  if(sunAlt>ASTRO_DARK)return{score:0,blocker:'not astronomically dark'};
+  const x=Math.min(1,Math.max(0,s.cloudPct/100));
+  const cloud=Math.max(0,100-Math.pow(x,0.6)*100);
+  if(s.cloudPct>=75)return{score:Math.round(cloud*0.2),blocker:'cloud'};
+
+  const moonPenalty=moonAlt>0?moonIllum*(10+50*Math.min(1,moonAlt/40)):0;
+  const spread=s.tempC-s.dewC;                       // dew forms as this closes
+  const dewPenalty=spread<=1?14:spread<=2.5?6:0;
+  const hazePenalty=s.humidity>=90?8:s.humidity>=80?3:0;
+  const precipPenalty=s.precipMm>0?40:0;
+  const windPenalty=s.windKmh>=32?10:s.windKmh>=20?4:0;
+
+  const raw=cloud-moonPenalty-dewPenalty-hazePenalty-precipPenalty-windPenalty;
+  const score=Math.max(0,Math.min(100,Math.round(raw)));
+  const blocker=precipPenalty?'precipitation'
+    :s.cloudPct>=45?'cloud'
+    :moonPenalty>25?'moonlight'
+    :dewPenalty>=14?'dew risk'
+    :windPenalty>=10?'wind'
+    :null;
+  return{score,blocker};
+}
+
+const GO=65, MAYBE=40, USABLE_HOURS_FOR_GO=3;
+
+function assessNight(forecast,night,lat,lon){
+  const dark=darkWindow(night,lat,lon);
+  const mid=new Date((night.start.getTime()+night.end.getTime())/2);
+  const moon={
+    phase:moonPhase(mid),
+    events:findCrossings(d=>moonAltitude(d,lat,lon),night.start,night.end,HORIZON),
+  };
+  if(!dark)return{verdict:'WAIT',headline:'Never gets astronomically dark tonight at this latitude.',dark:null,moon,slots:[],best:null};
+
+  const HOUR=3600000;
+  const slots=forecast
+    .filter(s=>s.time<dark.to&&new Date(s.time.getTime()+HOUR)>dark.from)
+    .map(s=>{
+      const from=new Date(Math.max(s.time.getTime(),dark.from.getTime()));
+      const to=new Date(Math.min(s.time.getTime()+HOUR,dark.to.getTime()));
+      const at=new Date((from.getTime()+to.getTime())/2);
+      const moonAlt=moonAltitude(at,lat,lon);
+      const d=scoreHour(s,{moonAlt,moonIllum:moonPhase(at).illumination,sunAlt:sunAltitude(at,lat,lon)});
+      return{...s,at,darkHours:(to-from)/HOUR,moonAlt,...d};
+    });
+  if(!slots.length)return{verdict:'WAIT',headline:'No forecast data covers tonight’s dark window.',dark,moon,slots:[],best:null};
+
+  const best=slots.reduce((a,b)=>b.score>a.score?b:a);
+  const usable=slots.filter(s=>s.score>=MAYBE);
+  const hours=usable.reduce((n,s)=>n+s.darkHours,0);
+  // A short night is not a bad night. At Marta's latitude in August the whole
+  // astronomical-dark window can be under an hour — demanding 3 usable hours
+  // there turns a flawless 40 minutes into MAYBE, which is a lie. Ask instead
+  // for most of whatever dark actually exists.
+  const totalDark=slots.reduce((n,s)=>n+s.darkHours,0);
+  const need=Math.min(USABLE_HOURS_FOR_GO,totalDark*0.8);
+  const verdict=best.score>=GO&&hours>=need?'GO'
+    :best.score>=MAYBE?'MAYBE':'WAIT';
+  const pct=Math.round(moon.phase.illumination*100);
+  const headline=verdict==='GO'
+    ?`${hours<1.5?`Only ${Math.round(hours*60)} min of dark and it’s clean — go now. Best`:`~${hours.toFixed(1)}h of usable dark, best`} around ${hhmm(best.at)}. Moon ${pct}% ${moon.phase.name}.`
+    :verdict==='MAYBE'
+    ?`Narrow window near ${hhmm(best.at)}${best.blocker?` — ${best.blocker}`:''}. Moon ${pct}% ${moon.phase.name}.`
+    :`Nothing worth carrying gear outside for${best.blocker?` — ${best.blocker}`:''}. Moon ${pct}% ${moon.phase.name}.`;
+  return{verdict,headline,dark,moon,slots,best,usableHours:hours};
+}
+
+/* ---------- render ---------- */
+const hhmm=d=>d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});
+const el=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+function render(r,lat,lon){
+  const colour=r.verdict==='GO'?'var(--go)':r.verdict==='MAYBE'?'var(--maybe)':'var(--wait)';
+  const bars=r.slots.map(s=>{
+    const h=Math.max(2,Math.round(s.score*0.85));
+    const c=s.score>=GO?'var(--go)':s.score>=MAYBE?'var(--maybe)':'var(--wait)';
+    return `<div class="bar${s===r.best?' best':''}" title="${hhmm(s.at)} — ${s.score}${s.blocker?' ('+esc(s.blocker)+')':''}">`+
+           `<span style="height:${h}%;background:${c}"></span></div>`;
+  }).join('');
+  const rise=r.moon.events.filter(e=>e.type==='rise').map(e=>hhmm(e.time)).join(', ')||'—';
+  const set=r.moon.events.filter(e=>e.type==='set').map(e=>hhmm(e.time)).join(', ')||'—';
+
+  el('out').innerHTML=`
+    <div class="card">
+      <p class="verdict ${r.verdict}">${r.verdict}</p>
+      <p class="headline">${esc(r.headline)}</p>
+      ${r.dark?`<p class="sub">Astronomical dark ${hhmm(r.dark.from)} → ${hhmm(r.dark.to)}${r.dark.truncated?' (clipped by the window)':''}</p>`:''}
+    </div>
+    ${r.slots.length?`<div class="card">
+      <div class="strip">${bars}</div>
+      <div class="axis"><span>${hhmm(r.slots[0].at)}</span><span>${hhmm(r.slots[r.slots.length-1].at)}</span></div>
+      <p class="sub">Hourly score across the dark window. Best hour outlined.
+      ${r.best?.blocker?`<span class="blocker">Limiting factor at best: ${esc(r.best.blocker)}.</span>`:''}</p>
+    </div>`:''}
+    <div class="card">
+      <dl class="rows">
+        <dt>Moon</dt><dd>${Math.round(r.moon.phase.illumination*100)}% ${esc(r.moon.phase.name)}</dd>
+        <dt>Moonrise</dt><dd>${rise}</dd>
+        <dt>Moonset</dt><dd>${set}</dd>
+        ${r.best?`<dt>Best hour</dt><dd>${hhmm(r.best.at)} — ${r.best.score}/100, ${r.best.cloudPct}% cloud, ${r.best.tempC}°C, dew ${r.best.dewC}°C</dd>`:''}
+        <dt>Where</dt><dd>${(+lat).toFixed(3)}, ${(+lon).toFixed(3)}</dd>
+      </dl>
+      <button id="again" class="ghost">Refresh</button>
+    </div>`;
+  el('again').onclick=()=>run(lat,lon);
+}
+
+function fail(msg){
+  el('out').innerHTML=`<div class="card"><p class="verdict WAIT">—</p>
+    <p class="headline">Couldn’t work it out.</p><p class="sub">${esc(msg)}</p></div>`;
+}
+
+async function run(lat,lon){
+  el('out').innerHTML=`<div class="card"><p class="sub">Fetching forecast…</p></div>`;
+  try{
+    const forecast=await fetchForecast(lat,lon);
+    render(assessNight(forecast,tonight(),+lat,+lon),lat,lon);
+  }catch(e){ fail(e.message); }
+}
+
+/* ---------- location handling ---------- */
+const KEY='astro-tonight.loc';
+function saved(){ try{return JSON.parse(localStorage.getItem(KEY));}catch{return null;} }
+function store(lat,lon){ localStorage.setItem(KEY,JSON.stringify({lat:+lat,lon:+lon})); }
+
+el('save').onclick=()=>{
+  const lat=parseFloat(el('lat').value), lon=parseFloat(el('lon').value);
+  if(!isFinite(lat)||!isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)
+    return fail('Latitude must be −90..90 and longitude −180..180.');
+  store(lat,lon); el('loc').open=false; run(lat,lon);
+};
+el('geo').onclick=()=>{
+  if(!navigator.geolocation)return fail('This browser won’t share a location.');
+  navigator.geolocation.getCurrentPosition(
+    p=>{ const{latitude:lat,longitude:lon}=p.coords;
+         el('lat').value=lat.toFixed(4); el('lon').value=lon.toFixed(4);
+         store(lat,lon); el('loc').open=false; run(lat,lon); },
+    e=>fail('Location denied or unavailable ('+e.message+'). Type coordinates instead.'),
+    {timeout:12000,maximumAge:600000});
+};
+
+const s=saved();
+if(s){ el('lat').value=s.lat; el('lon').value=s.lon; run(s.lat,s.lon); }
+else{ el('loc').open=true;
+  el('status').textContent='Set a location to start — tap "Use my current location", or type coordinates.'; }
+</script>
+</body>
+</html>
